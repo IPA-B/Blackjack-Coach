@@ -32,14 +32,13 @@
             <div class="hand" id="dealer-hand" aria-label="Dealer cards"></div>
           </div>
           <div class="divider" aria-hidden="true"><span></span>♦<strong>♠</strong>♦<span></span></div>
-          <div class="seat">
-            <div class="hand-label">Your hand <span id="player-total"></span></div>
-            <div class="hand" id="player-hand" aria-label="Your cards"></div>
-          </div>
+          <div id="player-seats"></div>
         </div>
         <div class="controls">
           <button id="hit" class="action"><i data-icon="plus"></i>Hit</button>
           <button id="stand" class="action"><i data-icon="hand"></i>Stand</button>
+          <button id="double" class="action"><i data-icon="double"></i>Double</button>
+          <button id="split" class="action"><i data-icon="split"></i>Split</button>
           <button id="deal" class="action"><i data-icon="cards"></i>Deal</button>
         </div>
       </section>
@@ -59,8 +58,11 @@
   <dialog id="rules"><div class="dialog-title"><h2>Table rules</h2><button id="close-rules" aria-label="Close rules">×</button></div>
     <p>Each round uses a fresh, shuffled 52-card deck. Get closer to 21 than the dealer without going over.</p>
     <ul><li>Face cards count as 10. An ace counts as 1 or 11.</li><li>An opening blackjack wins immediately. Two blackjacks tie.</li><li>Hit to draw one card or Stand to finish your hand. You can still choose at 21 after a draw.</li><li>The dealer draws below 17 and stands on all 17s, including soft 17.</li></ul>
-    <p>A win adds one to your score, a loss subtracts one, and a tie leaves your score unchanged.</p>
-    <div id="rate-rule"><h3>Estimated net win rate</h3><p>Win probability minus loss probability, expressed as a percentage. Ties contribute zero. Hit assumes the best available play on later draws.</p></div>
+    <h3>Double and Split</h3>
+    <p>Double on the first two cards of a hand to draw exactly one more card and stand. A doubled win earns two points and a doubled loss costs two.</p>
+    <p>Split two cards of equal value once per round. Play the first hand, then the second, against the same dealer. You may double either hand. Split aces receive one card each and stand. A split 21 counts as an ordinary 21.</p>
+    <p>Each ordinary hand scores +1 for a win, −1 for a loss, or 0 for a tie. The combined result is added to your score when the round ends.</p>
+    <div id="rate-rule"><h3>Estimated net win rate</h3><p>Win probability minus loss probability, expressed as a percentage per hand. Ties contribute zero. Hit assumes the best available play on later draws. Double uses the chance of winning after one draw. Split estimates each new hand before its partner draws. Score multipliers affect points only.</p></div>
   </dialog>
 </body>
 </html>

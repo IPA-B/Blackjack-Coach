@@ -3,7 +3,7 @@
 const suits = ["♠", "♥", "♣", "♦"];
 const suitNames = ["spades", "hearts", "clubs", "diamonds"];
 const ranks = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
-const actions = ["Hit", "Stand"];
+const actions = ["Hit", "Stand", "Double", "Split"];
 const cardValue = card => Math.min(10, ranks.indexOf(card.rank) + 1);
 const bestTotal = (low, ace) => low + (ace && low <= 11 ? 10 : 0);
 
@@ -24,11 +24,17 @@ function shuffledDeck() {
 
 // A live decision implies the dealer's opening hand was checked for blackjack.
 // Keep the unknown hole in these counts. Marginalize it before each player draw.
-function estimateRates(player, upcard) {
+function availableActions(cards, alreadySplit) {
+  if (cards.length !== 2) return ["Hit", "Stand"];
+  const pair = cardValue(cards[0]) === cardValue(cards[1]);
+  return pair && !alreadySplit ? actions : ["Hit", "Stand", "Double"];
+}
+
+function estimateRates(player, upcard, otherCards = []) {
   const counts = [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 16];
   const up = cardValue(upcard);
   const bannedHole = up === 1 ? 10 : up === 10 ? 1 : 0;
-  for (const card of [...player, upcard]) counts[cardValue(card)]--;
+  for (const card of [...player, ...otherCards, upcard]) counts[cardValue(card)]--;
   const memo = new Map();
 
   function dealerReturn(low, ace, left, target) {
@@ -47,12 +53,13 @@ function estimateRates(player, upcard) {
   }
 
   function evaluate(low, ace, left) {
-    const key = counts.slice(1).join(",");
+    const key = low + "/" + Number(ace) + "/" + counts.slice(1).join(",");
     if (memo.has(key)) return memo.get(key);
     const target = bestTotal(low, ace);
     const holes = left - counts[bannedHole];
     let stand = 0;
     let hit = 0;
+    let double = 0;
     for (let rank = 1; rank <= 10; rank++) {
       const n = counts[rank];
       if (!n) continue;
@@ -64,26 +71,50 @@ function estimateRates(player, upcard) {
       const probability = n * (holes - Number(eligible)) / (holes * (left - 1));
       if (probability > 0) {
         let future = -1;
+        let forcedStand = -1;
         if (low + rank <= 21) {
           const next = evaluate(low + rank, ace || rank === 1, left - 1);
           future = Math.max(next.Hit, next.Stand);
+          forcedStand = next.Stand;
         }
         hit += probability * future;
+        double += probability * forcedStand;
       }
       counts[rank]++;
     }
-    const result = { Hit: hit, Stand: stand };
+    const result = { Hit: hit, Stand: stand, Double: double };
     memo.set(key, result);
     return result;
   }
 
   const { low, ace } = handValue(player);
-  return evaluate(low, ace, 51 - player.length);
+  const left = 51 - player.length - otherCards.length;
+  const values = evaluate(low, ace, left);
+  const legal = availableActions(player, otherCards.length > 0);
+  const rates = { Hit: values.Hit, Stand: values.Stand };
+  if (legal.includes("Double")) rates.Double = values.Double;
+  if (legal.includes("Split")) {
+    // Estimate either split hand before its sibling's additional cards are known.
+    // Both original cards are already excluded from the unseen deck.
+    const base = cardValue(player[0]);
+    const holes = left - counts[bannedHole];
+    let split = 0;
+    for (let rank = 1; rank <= 10; rank++) {
+      const probability = counts[rank] * (holes - Number(rank !== bannedHole)) / (holes * (left - 1));
+      if (!probability) continue;
+      counts[rank]--;
+      const next = evaluate(base + rank, base === 1 || rank === 1, left - 1);
+      split += probability * (base === 1 ? next.Stand : Math.max(next.Hit, next.Stand, next.Double));
+      counts[rank]++;
+    }
+    rates.Split = split;
+  }
+  return rates;
 }
 
 function bestActions(rates) {
-  const top = Math.max(rates.Hit, rates.Stand);
-  return actions.filter(action => top - rates[action] < 1e-12);
+  const top = Math.max(...Object.values(rates));
+  return Object.keys(rates).filter(action => top - rates[action] < 1e-12);
 }
 
 function signed(number) {
@@ -93,9 +124,11 @@ function signed(number) {
 function rateLabels(rates) {
   // Show enough precision to distinguish close alternatives.
   let digits = 0;
-  while (digits < 8 && bestActions(rates).length === 1 &&
-    Number((100 * rates.Hit).toFixed(digits)) === Number((100 * rates.Stand).toFixed(digits))) digits++;
-  return Object.fromEntries(actions.map(action => [
+  const values = Object.values(rates);
+  const rounded = value => Number((100 * value).toFixed(digits));
+  while (digits < 8 && values.some((a, i) => values.slice(i + 1).some(b =>
+    Math.abs(a - b) > 1e-12 && rounded(a) === rounded(b)))) digits++;
+  return Object.fromEntries(Object.keys(rates).map(action => [
     action, signed(Number((100 * rates[action]).toFixed(digits))) + "%"
   ]));
 }
@@ -104,7 +137,10 @@ function explain(hand, upcard, rates) {
   const { soft, total } = handValue(hand);
   const matchup = (soft ? "soft " : "") + total + " against the dealer’s " + upcard.rank;
   const best = bestActions(rates);
-  if (best.length === 2) return "With " + matchup + ", Hit and Stand give the same estimated net win rate.";
+  if (best.length > 1) return "With " + matchup + ", " + best.join(" and ") +
+    " share the best estimated net win rate." + (best.includes("Double") ? " Double commits to one card and doubles the score for this hand." : "");
+  if (best[0] === "Split") return "Against the dealer’s " + upcard.rank + ", starting two hands with " +
+    hand[0].rank + " and " + hand[1].rank + " gives a better estimated result per hand than keeping the pair together.";
   if (best[0] === "Hit") {
     if (soft) return "With " + matchup + ", your ace can count as 1. Drawing safely gives you a better chance to improve.";
     if (total <= 11) return "With " + matchup + ", you can draw without busting. Hit to improve your total.";
@@ -115,7 +151,8 @@ function explain(hand, upcard, rates) {
 }
 
 function newSession() {
-  return { mode: "Beginner", score: 0, round: 0, phase: "ready", player: [], dealer: [],
+  return { mode: "Beginner", score: 0, round: 0, phase: "ready", hands: [], active: 0, dealer: [],
+    get player() { return this.hands[this.active]?.cards ?? []; },
     history: [], reviews: [], rates: null, showReviews: false, outcome: "" };
 }
 
@@ -132,7 +169,8 @@ function dealRound(game, deck = shuffledDeck()) {
   game.round++;
   game.phase = "playing";
   game.deck = deck;
-  game.player = [deck.pop()];
+  game.hands = [{ cards: [deck.pop()], doubled: false }];
+  game.active = 0;
   game.dealer = [deck.pop()];
   game.player.push(deck.pop());
   game.dealer.push(deck.pop());
@@ -150,34 +188,72 @@ function dealRound(game, deck = shuffledDeck()) {
 }
 
 function currentRates(game) {
-  return game.rates ??= estimateRates(game.player, game.dealer[0]);
+  const otherCards = game.hands.filter((_, i) => i !== game.active).flatMap(hand => hand.cards);
+  return game.rates ??= estimateRates(game.player, game.dealer[0], otherCards);
+}
+
+function finishHands(game) {
+  const totals = game.hands.map(hand => handValue(hand.cards).total);
+  if (totals.some(total => total <= 21)) {
+    while (handValue(game.dealer).total < 17) game.dealer.push(game.deck.pop());
+  }
+  const dealer = handValue(game.dealer).total;
+  let delta = 0;
+  const details = game.hands.map((hand, i) => {
+    const total = totals[i];
+    const result = total > 21 ? -1 : dealer > 21 ? 1 : Math.sign(total - dealer);
+    hand.points = result * (hand.doubled ? 2 : 1);
+    delta += hand.points;
+    const label = game.hands.length > 1 ? "Hand " + (i + 1) : "Your hand";
+    return label + " (" + total + ") " + (total > 21 ? "bust" : result > 0 ? "won" : result < 0 ? "lost" : "tied") +
+      " for " + signed(hand.points) + ".";
+  });
+  const outcome = totals.every(total => total > 21) ? "You bust" : delta > 0 ? "You win" : delta < 0 ? "Dealer wins" : "Tie";
+  settle(game, delta, outcome, details.join(" ") + (totals.some(total => total <= 21) ? " Dealer finished on " + dealer + "." : ""));
+}
+
+function advanceHand(game) {
+  if (game.active + 1 === game.hands.length) {
+    finishHands(game);
+    return;
+  }
+  game.active++;
+  game.player.push(game.deck.pop());
 }
 
 function choose(game, action) {
-  if (game.phase !== "playing" || !actions.includes(action)) return;
+  const split = game.hands.length > 1;
+  if (game.phase !== "playing" || !availableActions(game.player, split).includes(action)) return;
+  const label = split ? "Hand " + (game.active + 1) + " · " : "";
   if (game.mode === "Intermediate") {
     const rates = currentRates(game);
-    game.reviews.push({ action, rates, total: handValue(game.player).total,
+    game.reviews.push({ action, rates, label, total: handValue(game.player).total,
       reason: explain(game.player, game.dealer[0], rates) });
     game.showReviews = true;
   }
   game.rates = null;
-  if (action === "Hit") {
+  if (action === "Split") {
+    const second = game.player.pop();
+    game.hands.push({ cards: [second], doubled: false });
+    game.player.push(game.deck.pop());
+    game.history.push({ title: "Split", detail: "Started two hands with " + game.player[0].rank + " and " + second.rank + "." });
+    if (second.rank === "A") {
+      advanceHand(game);
+      finishHands(game);
+    }
+    return;
+  }
+  if (action === "Hit" || action === "Double") {
     const next = game.deck.pop();
     game.player.push(next);
     const total = handValue(game.player).total;
-    game.history.push({ title: "Hit", detail: "Drew " + next.rank + next.suit + " for a total of " + total + "." });
-    if (total > 21) settle(game, -1, "You bust", "Your hand went over 21. Dealer wins.");
+    game.history.push({ title: label + action, detail: "Drew " + next.rank + next.suit + " for a total of " + total + "." });
+    if (action === "Double") game.hands[game.active].doubled = true;
+    if (total > 21 || action === "Double") advanceHand(game);
     return;
   }
-  const playerTotal = handValue(game.player).total;
-  game.history.push({ title: "Stand", detail: "You stood on " + playerTotal + "." });
-  while (handValue(game.dealer).total < 17) game.dealer.push(game.deck.pop());
-  const dealerTotal = handValue(game.dealer).total;
-  const delta = dealerTotal > 21 ? 1 : Math.sign(playerTotal - dealerTotal);
-  const detail = dealerTotal > 21 ? "Dealer busts with " + dealerTotal + "." :
-    "Your " + playerTotal + " against the dealer’s " + dealerTotal + ".";
-  settle(game, delta, delta > 0 ? "You win" : delta < 0 ? "Dealer wins" : "Tie", detail);
+  game.history.push({ title: label + "Stand", detail: "You stood on " + handValue(game.player).total + "." });
+  advanceHand(game);
 }
 
 function setMode(game, mode) {
@@ -187,6 +263,8 @@ function setMode(game, mode) {
 }
 
 const iconPaths = {
+  double: '<path d="m3 7 7 5-7 5m10-10 7 5-7 5"/>',
+  split: '<path d="M12 21v-6L4 7m8 8 8-8M4 13V6h7m2 0h7v7"/>',
   bulb: '<path d="M9 18h6m-5 3h4M8 14a7 7 0 1 1 8 0c-1.1.9-1.5 1.7-1.5 2.5h-5c0-.8-.4-1.6-1.5-2.5Z"/>',
   history: '<path d="M3 11a9 9 0 1 1 2.6 7M3 5v6h6m3-4v5l3 2"/>',
   book: '<path d="M12 6C8 3 4 4 2 5v14c3-1.5 7-1.5 10 1 3-2.5 7-2.5 10-1V5c-2-1-6-2-10 1Zm0 0v14"/>',
@@ -231,9 +309,9 @@ function reviewHTML(review) {
   const best = bestActions(rates);
   const labels = rateLabels(rates);
   const verdict = best.includes(action) ? "Best choice" : best[0] + " was better";
-  return '<div class="review"><strong>' + action + ' on ' + total + ' · ' + verdict +
-    '</strong><p>' + reason + '</p><p class="insight">Estimated net win rate<br>Hit ' +
-    labels.Hit + ' · Stand ' + labels.Stand + '</p></div>';
+  return '<div class="review"><strong>' + review.label + action + ' on ' + total + ' · ' + verdict +
+    '</strong><p>' + reason + '</p><p class="insight">Estimated net win rate<br>' +
+    Object.entries(labels).map(([name, rate]) => name + ' ' + rate).join(' · ') + '</p></div>';
 }
 
 function renderCoaching(game) {
@@ -244,7 +322,7 @@ function renderCoaching(game) {
     const rates = currentRates(game);
     const best = bestActions(rates);
     const labels = rateLabels(rates);
-    html = '<p class="metric">Estimated net win rate</p>' + actions.map(action => {
+    html = '<p class="metric">Estimated net win rate</p>' + Object.keys(rates).map(action => {
       const recommended = best.includes(action);
       byId(action.toLowerCase()).classList.toggle("primary", recommended);
       return '<div class="rate-row' + (recommended ? ' best' : '') + '"><b>' + action +
@@ -254,28 +332,48 @@ function renderCoaching(game) {
   } else if (game.mode === "Intermediate" && game.showReviews) {
     html = game.reviews.map(reviewHTML).join("");
   } else if (game.mode !== "Expert") {
-    html = '<p class="muted">' + (live ? "Choose Hit or Stand to see your decision review." :
+    html = '<p class="muted">' + (live ? "Choose an action to see your decision review." :
       "Deal another hand to continue practicing.") + '</p>';
   }
   byId("coaching").innerHTML = html;
 }
 
+function renderPlayerHands(game) {
+  const split = game.hands.length > 1;
+  const seats = byId("player-seats");
+  seats.classList.toggle("split-hands", split);
+  seats.innerHTML = game.hands.map((hand, i) => {
+    const active = i === game.active;
+    const playing = game.phase === "playing";
+    const label = split ? "Hand " + (i + 1) : "Your hand";
+    const total = handValue(hand.cards).total;
+    let status = "";
+    if (split && playing) status = active ? "Your turn" : i > game.active ? "Waiting" : total > 21 ? "Bust" : "Finished";
+    if (split && !playing) status = hand.points > 0 ? "Won" : hand.points < 0 ? "Lost" : "Tied";
+    if (hand.doubled) status += (status ? " · " : "") + "Doubled";
+    return '<section class="seat' + (active && playing && split ? ' active-hand' : '') + '" aria-label="' + label + '">' +
+      '<div class="hand-label">' + label + ' <span' + (active ? ' id="player-total"' : '') + '>' + total + '</span></div>' +
+      '<div class="hand"' + (active ? ' id="player-hand"' : '') + ' aria-label="' + label + ' cards">' +
+      hand.cards.map(cardHTML).join("") + '</div>' + (status ? '<p class="hand-status">' + status + '</p>' : '') + '</section>';
+  }).join("");
+}
+
 function render(game) {
   const live = game.phase === "playing";
+  const legal = live ? availableActions(game.player, game.hands.length > 1) : [];
   document.querySelectorAll("[data-mode]").forEach(button =>
     button.setAttribute("aria-pressed", String(button.dataset.mode === game.mode)));
   byId("score").textContent = "Score: " + signed(game.score);
   byId("round").textContent = "Round " + String(game.round).padStart(2,"0");
-  byId("turn").textContent = live ? "Your turn" : game.outcome;
+  byId("turn").textContent = live ? (game.hands.length > 1 ? "Playing hand " + (game.active + 1) : "Your turn") : game.outcome;
   byId("dealer-total").textContent = live ? handValue([game.dealer[0]]).total + " showing" : handValue(game.dealer).total;
-  byId("player-total").textContent = handValue(game.player).total;
   byId("dealer-hand").innerHTML = game.dealer.map((card, i) => cardHTML(live && i === 1 ? null : card)).join("");
-  byId("player-hand").innerHTML = game.player.map(cardHTML).join("");
+  renderPlayerHands(game);
   byId("deal").disabled = live;
   byId("deal").classList.toggle("primary", !live);
   for (const action of actions) {
     const button = byId(action.toLowerCase());
-    button.disabled = !live;
+    button.disabled = !legal.includes(action);
     button.classList.remove("primary");
   }
   renderCoaching(game);
@@ -294,6 +392,7 @@ function startTrainer() {
     choose(game, action);
     render(game);
     if (game.phase === "finished") byId("deal").focus();
+    else if (byId(action.toLowerCase()).disabled) byId("hit").focus();
   }));
   byId("deal").addEventListener("click", () => {
     dealRound(game);
