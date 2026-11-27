@@ -2,6 +2,8 @@
 
 A single-deck blackjack practice table with a coach that helps you decide when to hit, stand, double, or split.
 
+[Play Blackjack Trainer on GitHub Pages](https://ipa-b.github.io/Blackjack-Coach/)
+
 ## Play
 
 Open [index.html](index.html) directly in your browser. The first round is dealt automatically. Select **Deal** after a round ends to play again with a fresh 52-card deck. Your score carries across rounds and resets when you reload the page.
