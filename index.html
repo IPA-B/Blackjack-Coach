@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f8f7f2">
+  <title>Blackjack Trainer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">♠</span>Blackjack Trainer</div>
+      <div class="mode-switch" role="group" aria-label="Training mode">
+        <button data-mode="Beginner" aria-pressed="true">Beginner</button>
+        <button data-mode="Intermediate" aria-pressed="false">Intermediate</button>
+        <button data-mode="Expert" aria-pressed="false">Expert</button>
+      </div>
+      <div class="score" aria-live="polite"><span aria-hidden="true">♢</span> <span id="score">Score: 0</span></div>
+    </div>
+  </header>
+  <main>
+    <div class="page-heading"><h1>Practice table</h1><button class="rules-link" id="open-rules"><i data-icon="book"></i>Table rules</button></div>
+    <div class="workspace">
+      <section class="game" aria-label="Blackjack table">
+        <div class="felt">
+          <div class="rim" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+          <div class="table-top"><span id="round">Round 01</span><span class="turn" id="turn"></span></div>
+          <div class="seat">
+            <div class="hand-label">Dealer <span id="dealer-total"></span></div>
+            <div class="hand" id="dealer-hand" aria-label="Dealer cards"></div>
+          </div>
+          <div class="divider" aria-hidden="true"><span></span>♦<strong>♠</strong>♦<span></span></div>
+          <div class="seat">
+            <div class="hand-label">Your hand <span id="player-total"></span></div>
+            <div class="hand" id="player-hand" aria-label="Your cards"></div>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="hit" class="action"><i data-icon="plus"></i>Hit</button>
+          <button id="stand" class="action"><i data-icon="hand"></i>Stand</button>
+          <button id="deal" class="action"><i data-icon="cards"></i>Deal</button>
+        </div>
+      </section>
+      <aside>
+        <section class="panel coach" id="coach" aria-label="Decision coach">
+          <h2><i data-icon="bulb"></i>Decision coach</h2>
+          <div id="coaching" aria-live="polite"></div>
+        </section>
+        <section class="panel history">
+          <h2><i data-icon="history"></i>Round history</h2>
+          <ol id="history" aria-live="polite"></ol>
+        </section>
+      </aside>
+    </div>
+    <footer><span class="footer-suits" aria-hidden="true">♠ <em>♥</em> ♣ <em>♦</em></span><span>Single deck <b>·</b> Dealer stands on 17</span></footer>
+  </main>
+  <dialog id="rules"><div class="dialog-title"><h2>Table rules</h2><button id="close-rules" aria-label="Close rules">×</button></div>
+    <p>Each round uses a fresh, shuffled 52-card deck. Get closer to 21 than the dealer without going over.</p>
+    <ul><li>Face cards count as 10. An ace counts as 1 or 11.</li><li>An opening blackjack wins immediately. Two blackjacks tie.</li><li>Hit to draw one card or Stand to finish your hand. You can still choose at 21 after a draw.</li><li>The dealer draws below 17 and stands on all 17s, including soft 17.</li></ul>
+    <p>A win adds one to your score, a loss subtracts one, and a tie leaves your score unchanged.</p>
+    <div id="rate-rule"><h3>Estimated net win rate</h3><p>Win probability minus loss probability, expressed as a percentage. Ties contribute zero. Hit assumes the best available play on later draws.</p></div>
+  </dialog>
+</body>
+</html>
