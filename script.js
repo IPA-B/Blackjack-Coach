@@ -30,11 +30,35 @@ function availableActions(cards, alreadySplit) {
   return pair && !alreadySplit ? actions : ["Hit", "Stand", "Double"];
 }
 
-function estimateRates(player, upcard, otherCards = []) {
+// Hi-Lo counts exposed ranks since this round's shuffle. There are 20 low and
+// 20 high cards in one deck, so every possible running count fits in 41 slots.
+function hiLoWeight(rank) {
+  if (rank === 1 || rank === 10) return -1;
+  return rank <= 6 ? 1 : 0;
+}
+
+function policyKey(low, ace, up, legalCount, count) {
+  const soft = ace && low <= 11;
+  const row = ((bestTotal(low, ace) * 10 + up - 1) * 2 + Number(soft)) * 3 + legalCount - 2;
+  return row * 41 + count + 20;
+}
+
+function policyChoices(points, key) {
+  const learned = typeof hiLoPolicy !== "undefined" && hiLoPolicy[key];
+  if (!Object.hasOwn(points, learned)) return bestActions(points);
+  return Object.keys(points).filter(action => Math.abs(points[action] - points[learned]) < 1e-12);
+}
+
+function estimateDecision(player, upcard, otherCards = []) {
   const counts = [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 16];
   const up = cardValue(upcard);
   const bannedHole = up === 1 ? 10 : up === 10 ? 1 : 0;
-  for (const card of [...player, ...otherCards, upcard]) counts[cardValue(card)]--;
+  let runningCount = 0;
+  for (const card of [...player, ...otherCards, upcard]) {
+    const rank = cardValue(card);
+    counts[rank]--;
+    runningCount += hiLoWeight(rank);
+  }
   const memo = new Map();
 
   function dealerReturn(low, ace, left, target) {
@@ -52,7 +76,7 @@ function estimateRates(player, upcard, otherCards = []) {
     return value / left;
   }
 
-  function evaluate(low, ace, left) {
+  function evaluate(low, ace, left, count) {
     const key = low + "/" + Number(ace) + "/" + counts.slice(1).join(",");
     if (memo.has(key)) return memo.get(key);
     const target = bestTotal(low, ace);
@@ -73,8 +97,13 @@ function estimateRates(player, upcard, otherCards = []) {
         let future = -1;
         let forcedStand = -1;
         if (low + rank <= 21) {
-          const next = evaluate(low + rank, ace || rank === 1, left - 1);
-          future = Math.max(next.Hit, next.Stand);
+          const nextLow = low + rank;
+          const nextAce = ace || rank === 1;
+          const nextCount = count + hiLoWeight(rank);
+          const next = evaluate(nextLow, nextAce, left - 1, nextCount);
+          const choices = { Hit: next.Hit, Stand: next.Stand };
+          const key = policyKey(nextLow, nextAce, up, 2, nextCount);
+          future = next[policyChoices(choices, key)[0]];
           forcedStand = next.Stand;
         }
         hit += probability * future;
@@ -89,27 +118,42 @@ function estimateRates(player, upcard, otherCards = []) {
 
   const { low, ace } = handValue(player);
   const left = 51 - player.length - otherCards.length;
-  const values = evaluate(low, ace, left);
+  const values = evaluate(low, ace, left, runningCount);
   const legal = availableActions(player, otherCards.length > 0);
   const rates = { Hit: values.Hit, Stand: values.Stand };
   if (legal.includes("Double")) rates.Double = values.Double;
+  const points = { ...rates };
+  if (legal.includes("Double")) points.Double *= 2;
   if (legal.includes("Split")) {
     // Estimate either split hand before its sibling's additional cards are known.
     // Both original cards are already excluded from the unseen deck.
     const base = cardValue(player[0]);
     const holes = left - counts[bannedHole];
     let split = 0;
+    let splitPoints = 0;
     for (let rank = 1; rank <= 10; rank++) {
       const probability = counts[rank] * (holes - Number(rank !== bannedHole)) / (holes * (left - 1));
       if (!probability) continue;
       counts[rank]--;
-      const next = evaluate(base + rank, base === 1 || rank === 1, left - 1);
-      split += probability * (base === 1 ? next.Stand : Math.max(next.Hit, next.Stand, next.Double));
+      const nextCount = runningCount + hiLoWeight(rank);
+      const nextAce = base === 1 || rank === 1;
+      const next = evaluate(base + rank, nextAce, left - 1, nextCount);
+      const rewards = { ...next, Double: 2 * next.Double };
+      const key = policyKey(base + rank, nextAce, up, 3, nextCount);
+      const choice = base === 1 ? "Stand" : policyChoices(rewards, key)[0];
+      split += probability * next[choice];
+      splitPoints += probability * rewards[choice];
       counts[rank]++;
     }
     rates.Split = split;
+    points.Split = 2 * splitPoints;
   }
-  return rates;
+  const key = policyKey(low, ace, up, legal.length, runningCount);
+  return { rates, best: policyChoices(points, key), runningCount };
+}
+
+function estimateRates(player, upcard, otherCards = []) {
+  return estimateDecision(player, upcard, otherCards).rates;
 }
 
 function bestActions(rates) {
@@ -133,14 +177,15 @@ function rateLabels(rates) {
   ]));
 }
 
-function explain(hand, upcard, rates) {
+function explain(hand, upcard, decision) {
   const { soft, total } = handValue(hand);
   const matchup = (soft ? "soft " : "") + total + " against the dealer’s " + upcard.rank;
-  const best = bestActions(rates);
+  const best = decision.best;
   if (best.length > 1) return "With " + matchup + ", " + best.join(" and ") +
-    " share the best estimated net win rate." + (best.includes("Double") ? " Double commits to one card and doubles the score for this hand." : "");
+    " have equal estimated point returns.";
+  if (best[0] === "Double") return "With " + matchup + ", the strategy favors taking one card for double points.";
   if (best[0] === "Split") return "Against the dealer’s " + upcard.rank + ", starting two hands with " +
-    hand[0].rank + " and " + hand[1].rank + " gives a better estimated result per hand than keeping the pair together.";
+    hand[0].rank + " and " + hand[1].rank + " lets both hands contribute to the round score.";
   if (best[0] === "Hit") {
     if (soft) return "With " + matchup + ", your ace can count as 1. Drawing safely gives you a better chance to improve.";
     if (total <= 11) return "With " + matchup + ", you can draw without busting. Hit to improve your total.";
@@ -153,7 +198,7 @@ function explain(hand, upcard, rates) {
 function newSession() {
   return { mode: "Beginner", score: 0, round: 0, phase: "ready", hands: [], active: 0, dealer: [],
     get player() { return this.hands[this.active]?.cards ?? []; },
-    history: [], reviews: [], rates: null, showReviews: false, outcome: "" };
+    history: [], reviews: [], decision: null, showReviews: false, outcome: "" };
 }
 
 function settle(game, delta, outcome, detail) {
@@ -176,7 +221,7 @@ function dealRound(game, deck = shuffledDeck()) {
   game.dealer.push(deck.pop());
   game.history = [{ title: "Opening deal", detail: "You have " + handValue(game.player).total +
     ". Dealer shows " + game.dealer[0].rank + "." }];
-  game.rates = null;
+  game.decision = null;
   game.reviews = [];
   game.showReviews = false;
   game.outcome = "";
@@ -187,9 +232,9 @@ function dealRound(game, deck = shuffledDeck()) {
   else if (dealerNatural) settle(game, -1, "Dealer wins", "The dealer has blackjack.");
 }
 
-function currentRates(game) {
+function currentDecision(game) {
   const otherCards = game.hands.filter((_, i) => i !== game.active).flatMap(hand => hand.cards);
-  return game.rates ??= estimateRates(game.player, game.dealer[0], otherCards);
+  return game.decision ??= estimateDecision(game.player, game.dealer[0], otherCards);
 }
 
 function finishHands(game) {
@@ -226,12 +271,12 @@ function choose(game, action) {
   if (game.phase !== "playing" || !availableActions(game.player, split).includes(action)) return;
   const label = split ? "Hand " + (game.active + 1) + " · " : "";
   if (game.mode === "Intermediate") {
-    const rates = currentRates(game);
-    game.reviews.push({ action, rates, label, total: handValue(game.player).total,
-      reason: explain(game.player, game.dealer[0], rates) });
+    const decision = currentDecision(game);
+    game.reviews.push({ action, rates: decision.rates, best: decision.best, label, total: handValue(game.player).total,
+      reason: explain(game.player, game.dealer[0], decision) });
     game.showReviews = true;
   }
-  game.rates = null;
+  game.decision = null;
   if (action === "Split") {
     const second = game.player.pop();
     game.hands.push({ cards: [second], doubled: false });
@@ -305,8 +350,7 @@ function cardHTML(card) {
 }
 
 function reviewHTML(review) {
-  const { action, rates, reason, total } = review;
-  const best = bestActions(rates);
+  const { action, rates, reason, total, best } = review;
   const labels = rateLabels(rates);
   const verdict = best.includes(action) ? "Best choice" : best[0] + " was better";
   return '<div class="review"><strong>' + review.label + action + ' on ' + total + ' · ' + verdict +
@@ -319,8 +363,8 @@ function renderCoaching(game) {
   byId("coach").hidden = byId("rate-rule").hidden = game.mode === "Expert";
   let html = "";
   if (game.mode === "Beginner" && live) {
-    const rates = currentRates(game);
-    const best = bestActions(rates);
+    const decision = currentDecision(game);
+    const { rates, best } = decision;
     const labels = rateLabels(rates);
     html = '<p class="metric">Estimated net win rate</p>' + Object.keys(rates).map(action => {
       const recommended = best.includes(action);
@@ -328,7 +372,7 @@ function renderCoaching(game) {
       return '<div class="rate-row' + (recommended ? ' best' : '') + '"><b>' + action +
         '</b>' + (recommended ? '<span class="tag">Recommended</span>' : '') +
         '<strong>' + labels[action] + '</strong></div>';
-    }).join("") + '<p class="insight">' + explain(game.player, game.dealer[0], rates) + '</p>';
+    }).join("") + '<p class="insight">' + explain(game.player, game.dealer[0], decision) + '</p>';
   } else if (game.mode === "Intermediate" && game.showReviews) {
     html = game.reviews.map(reviewHTML).join("");
   } else if (game.mode !== "Expert") {

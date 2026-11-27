@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#f8f7f2">
   <title>Blackjack Trainer</title>
   <link rel="stylesheet" href="styles.css">
+  <script defer src="strategy.js"></script>
   <script defer src="script.js"></script>
 </head>
 <body>
@@ -62,7 +63,9 @@
     <p>Double on the first two cards of a hand to draw exactly one more card and stand. A doubled win earns two points and a doubled loss costs two.</p>
     <p>Split two cards of equal value once per round. Play the first hand, then the second, against the same dealer. You may double either hand. Split aces receive one card each and stand. A split 21 counts as an ordinary 21.</p>
     <p>Each ordinary hand scores +1 for a win, −1 for a loss, or 0 for a tie. The combined result is added to your score when the round ends.</p>
-    <div id="rate-rule"><h3>Estimated net win rate</h3><p>Win probability minus loss probability, expressed as a percentage per hand. Ties contribute zero. Hit assumes the best available play on later draws. Double uses the chance of winning after one draw. Split estimates each new hand before its partner draws. Score multipliers affect points only.</p></div>
+    <div id="rate-rule"><h3>How the coach chooses</h3><p>The coach uses a single-deck Hi-Lo strategy trained to maximize session points. Count exposed 2–6 cards as +1, 7–9 as 0, and tens and aces as −1. The count starts at zero with each shuffle. For decisions with limited training evidence, the coach calculates expected points from the visible cards.</p>
+      <h3>Estimated net win rate</h3><p>Each percentage is the chance of winning minus the chance of losing per hand. Double counts twice toward the score, and Split creates two scoring hands. A recommendation can therefore have a lower displayed rate. Estimates follow the coach on later draws and approximate each split hand before its partner draws.</p>
+      <p><a href="https://habr.com/ru/articles/917924/" target="_blank" rel="noopener noreferrer">Strategy experiment on Habr</a></p></div>
   </dialog>
 </body>
 </html>
