@@ -36,3 +36,7 @@ The browser loads the included strategy table directly. For development, run the
 | Regenerate [strategy.js](strategy.js) from 3.5 million training rounds | `node tools/train-strategy.cjs` |
 
 The simulator prints the final score and saves one JSON record per round in `tools/simulate-history/`. To choose the output file, pass `--history` followed by a new file path in an existing directory.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
